@@ -133,7 +133,8 @@ tbody tr:hover{background:var(--accent-soft)}
         <b>DP 2 ritase</b>: konfirmasi 18.01 (H-1) s/d 16.00 (H0) → batas 20.00 (H0); konfirmasi 16.01 s/d 18.00 (H0) → batas 03.00 (H1).<br>
         <b>DP 3 ritase</b>: konfirmasi 18.01 (H-1) s/d 16.00 (H0) → batas 20.00 (H0); konfirmasi 16.01 s/d 18.00 (H0) → batas 23.59 (H0).<br>
         Konfirmasi setelah 18.00 masuk ke batas 20.00 hari berikutnya. Batas jam dihitung per menit, jadi 16.00:59 masih termasuk "s/d 16.00".
-        Status: <b>Telat</b> bila <i>Waktu Aktual Sampai GW</i> &gt; batas baru. Paket tanpa waktu aktual dan paket berkategori khusus (No RIT, Rute DP-DP, Miss scan) tetap memakai batas dan status sistem.
+        <b>Paket yang Tepat di file TPTW tetap Tepat.</b> Hanya paket yang Telat di file yang dinilai ulang: menjadi Tepat bila <i>Waktu Aktual Sampai GW</i> ≤ batas SLA retur, selain itu tetap Telat (= yang perlu dimonitor).
+        Batas di grafik = yang lebih longgar dari batas sistem dan batas SLA retur. Paket tanpa waktu aktual dan paket berkategori khusus (No RIT, Rute DP-DP, Miss scan) tetap memakai batas dan status sistem.
         <span id="modeInfo"></span></p>
     </section>
 
@@ -307,10 +308,13 @@ function applyMode() {
     const n = ritUsed[r.dp].n;
     if (st.mode === 'retur' && !r.kat && n) {
       const mm = Math.floor((r.konf - r.day0) / 60000);  // menit sejak 00:00 hari konfirmasi
-      plan = mm <= 16 * 60 ? r.day0 + 20 * H                          // s/d 16.00 → 20.00 H0
+      const pr = mm <= 16 * 60 ? r.day0 + 20 * H                          // s/d 16.00 → 20.00 H0
         : mm <= 18 * 60 ? r.day0 + (n === 3 ? 23 * H + 59 * 60000 : 27 * H)  // 16.01–18.00 → 23.59 H0 / 03.00 H1
-        : r.day0 + 44 * H;                                             // 18.01 dst → 20.00 H+1
-      if (r.arr != null) late = r.arr > plan;
+        : r.day0 + 44 * H;                                                // 18.01 dst → 20.00 H+1
+      // Yang Tepat di file tetap Tepat; SLA retur hanya menilai ulang paket Telat di file.
+      // Batas dipakai = yang lebih longgar dari batas sistem dan batas SLA retur.
+      plan = r.planSys == null ? pr : Math.max(pr, r.planSys);
+      if (late && r.arr != null && r.arr <= pr) late = false;
     }
     r.plan = plan; r.late = late; r.yPlan = plan == null ? null : (plan - r.day0) / H;
   }
@@ -439,9 +443,9 @@ function renderTiles(d) {
     retur ? ['Skema SLA retur', dps > 1 ? 'pilih 1 DP' : ru && ru.n ? ru.n + ' ritase' : 'tidak diketahui',
       dps > 1 ? 'skema berbeda per DP' : ru && ru.n ? 'sumber: ' + srcTxt + ' • konfirmasi 16.01–18.00 → batas ' + (ru.n === 3 ? '23:59 H0' : '03:00 H+1') : 'memakai batas sistem']
       : ['Skema batas sampai GW', dps > 1 ? 'pilih 1 DP' : sk.name, dps > 1 ? 'skema berbeda per DP' : sk.note],
-    ...(retur ? [['Tepat waktu menurut sistem', pct(d.length - lateSys, d.length), `SLA baru: ${nf(toOk)} Telat→Tepat, ${nf(toLate)} Tepat→Telat`]] : []),
+    ...(retur ? [['Tepat waktu menurut sistem', pct(d.length - lateSys, d.length), `${nf(lateSys)} Telat di file; ${nf(toOk)} jadi Tepat dengan SLA retur` + (toLate ? ` • ${nf(toLate)} Tepat→Telat (cek!)` : '')]] : []),
     ['Tepat waktu', pct(d.length - late, d.length), nf(d.length - late) + ' paket'],
-    ['Telat', nf(late), pct(late, d.length)],
+    [retur ? 'Telat (perlu dimonitor)' : 'Telat', nf(late), pct(late, d.length)],
     ['Kategori khusus', pct(nrit, d.length), nf(nrit) + ' paket No RIT / Rute DP-DP'],
     ['Median perjalanan ke GW', tr.length ? Math.round(median(tr)) + ' mnt' : '–', 'berangkat → sampai GW'],
   ].map(([l, v, s]) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div><div class="d">${s}</div></div>`).join('');
