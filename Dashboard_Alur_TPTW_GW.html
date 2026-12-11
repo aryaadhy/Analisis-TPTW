@@ -652,7 +652,7 @@ function renderDet(d) {
   const L = (q ? d.filter(r => r.wb.toUpperCase().includes(q)) : d).sort((a, b) => a.konf - b.konf);
   $('nDet').textContent = `${nf(L.length)} paket${L.length > 500 ? ' (ditampilkan 500 pertama; unduh data terfilter untuk semua)' : ''}.`;
   const retur = st.mode === 'retur', stx = late => late ? '<span class="late">Telat</span>' : 'Tepat';
-  table('tDet', ['No. Waybill', 'DP', retur ? 'Konfirmasi' : 'Pickup', 'Berangkat', 'Wave', 'Sampai GW', 'GW', retur ? 'Batas SLA retur' : 'Batas', ...(retur ? ['Batas sistem'] : []), 'Kategori', retur ? 'SLA Retur' : 'Status JMS', ...(retur ? ['Status JMS'] : [])],
+  table('tDet', ['No. Waybill', 'DP', retur ? 'Konfirmasi' : 'Pickup', 'Berangkat', 'Wave', 'Sampai GW', 'GW', retur ? 'Batas SLA retur' : 'Batas', ...(retur ? ['Batas sistem'] : []), 'Kategori', retur ? 'SLA Retur' : 'Status', ...(retur ? ['Status JMS'] : [])],
     L.slice(0, 500).map(r => [esc(r.wb), esc(r.dp), dt(r.konf), dt(r.dep), esc(wLabel(r.wkey, r.dp)) + (r.dd ? ' H+' + r.dd : ''),
       dt(r.arr), esc(r.gw), dt(r.plan), ...(retur ? [dt(r.planSys)] : []), esc(r.kat || '–'), stx(r.late), ...(retur ? [stx(r.lateSys)] : [])]),
     ['l', 'l', '', '', 'l', '', 'l', '', ...(retur ? [''] : []), 'l']);
@@ -713,14 +713,14 @@ $('bExport').onclick = () => {
   const xl = ms => ms == null ? null : ms / 86400000 + 25569;
   const head = ['No. Waybill', 'Penanggung Jawab', 'Waktu Pickup', 'Jam Pickup', 'Waktu Keberangkatan Mobil', 'Wave', 'Hari berangkat',
     'Waktu Aktual Sampai GW', 'Waktu Perencanaan Sampai GW', 'Nama GW Outgoing', 'Jenis Kategori', st.mode === 'retur' ? 'SLA Retur' : 'Status', 'Perjalanan ke GW (menit)',
-    'Jenis TPTW', 'Skema ritase', 'Batas SLA dipakai', 'Status JMS'];
+    ...(st.mode === 'retur' ? ['Skema ritase', 'Batas SLA retur', 'Status JMS'] : [])];
   const S = late => late ? 'Telat' : 'Tepat waktu', retur = st.mode === 'retur';
   const body = filtered().sort((a, b) => a.konf - b.konf).map(r => [r.wb, r.dp, xl(r.konf), Math.floor(r.x), xl(r.dep), wLabel(r.wkey, r.dp),
     r.dep == null ? '' : (r.dd ? 'H+' + r.dd : 'H'), xl(r.arr), xl(r.planSys), r.gw, r.kat, S(r.late),
     r.yArr != null && r.yDep != null ? Math.round((r.yArr - r.yDep) * 60) : null,
-    retur ? 'Retur' : 'Normal', ritUsed[r.dp]?.n ? ritUsed[r.dp].n + ' ritase' : '', xl(r.plan), S(r.lateSys)]);
+    ...(retur ? [ritUsed[r.dp]?.n ? ritUsed[r.dp].n + ' ritase' : '', xl(r.plan), S(r.lateSys)] : [])]);
   const ws = XLSX.utils.aoa_to_sheet([head, ...body]);
-  for (const c of [2, 4, 7, 8, 15]) for (let i = 1; i <= body.length; i++) { const a = ws[XLSX.utils.encode_cell({r: i, c})]; if (a && a.t === 'n') a.z = 'yyyy-mm-dd hh:mm:ss'; }
+  for (const c of [2, 4, 7, 8, 14]) for (let i = 1; i <= body.length; i++) { const a = ws[XLSX.utils.encode_cell({r: i, c})]; if (a && a.t === 'n') a.z = 'yyyy-mm-dd hh:mm:ss'; }
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Data');
   XLSX.writeFile(wb, 'Alur TPTW ke GW' + (retur ? ' Retur' : '') + (st.dp ? ' ' + st.dp : '') + '.xlsx');
 };
