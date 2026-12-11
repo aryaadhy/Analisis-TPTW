@@ -134,7 +134,7 @@ tbody tr:hover{background:var(--accent-soft)}
         <b>DP 3 ritase</b>: konfirmasi 18.01 (H-1) s/d 16.00 (H0) → batas 20.00 (H0); konfirmasi 16.01 s/d 18.00 (H0) → batas 23.59 (H0).<br>
         Konfirmasi setelah 18.00 masuk ke batas 20.00 hari berikutnya. Batas jam dihitung per menit, jadi 16.00:59 masih termasuk "s/d 16.00".
         <b>Paket yang Tepat di file TPTW tetap Tepat.</b> Hanya paket yang Telat di file yang dinilai ulang: menjadi Tepat bila <i>Waktu Aktual Sampai GW</i> ≤ batas SLA retur, selain itu tetap Telat (= yang perlu dimonitor).
-        Batas di grafik = yang lebih longgar dari batas sistem dan batas SLA retur. Paket tanpa waktu aktual dan paket berkategori khusus (No RIT, Rute DP-DP, Miss scan) tetap memakai batas dan status sistem.
+        Batas di grafik = yang lebih longgar dari batas sistem dan batas SLA retur. Berlaku juga untuk kategori No RIT, Rute DP-DP, dan Miss scan. Paket Telat tanpa waktu aktual sampai GW tetap Telat.
         <span id="modeInfo"></span></p>
     </section>
 
@@ -306,7 +306,7 @@ function applyMode() {
   for (const r of rows) {
     let plan = r.planSys, late = r.lateSys;
     const n = ritUsed[r.dp].n;
-    if (st.mode === 'retur' && !r.kat && n) {
+    if (st.mode === 'retur' && n) {
       const mm = Math.floor((r.konf - r.day0) / 60000);  // menit sejak 00:00 hari konfirmasi
       const pr = mm <= 16 * 60 ? r.day0 + 20 * H                          // s/d 16.00 → 20.00 H0
         : mm <= 18 * 60 ? r.day0 + (n === 3 ? 23 * H + 59 * 60000 : 27 * H)  // 16.01–18.00 → 23.59 H0 / 03.00 H1
