@@ -113,6 +113,8 @@ tbody tr:hover{background:var(--accent-soft)}
 
   <main id="main" hidden>
     <div class="filters">
+      <label>Jenis TPTW <span class="seg" id="qMode"><button data-v="normal" class="on">Normal</button><button data-v="retur">Retur</button></span></label>
+      <label id="lRit" hidden>Ritase DP <select id="qRit"><option value="resmi">Daftar resmi (data deteksi bila tidak ada)</option><option value="data">Deteksi dari data</option></select></label>
       <label>DP <input id="qDp" list="dpList" placeholder="Semua DP"></label>
       <datalist id="dpList"></datalist>
       <label>Tanggal pickup dari <input type="date" id="qFrom"></label>
@@ -124,6 +126,16 @@ tbody tr:hover{background:var(--accent-soft)}
       <label>GW <select id="qGw"><option value="">Semua</option></select></label>
       <button class="btn" id="bReset">Reset</button>
     </div>
+
+    <section class="card" id="modeNote" hidden>
+      <h2>Mode TPTW Retur: batas sampai GW dihitung ulang dari jam konfirmasi</h2>
+      <p class="note" style="margin:0">
+        <b>DP 2 ritase</b>: konfirmasi 18.01 (H-1) s/d 16.00 (H0) → batas 20.00 (H0); konfirmasi 16.01 s/d 18.00 (H0) → batas 03.00 (H1).<br>
+        <b>DP 3 ritase</b>: konfirmasi 18.01 (H-1) s/d 16.00 (H0) → batas 20.00 (H0); konfirmasi 16.01 s/d 18.00 (H0) → batas 23.59 (H0).<br>
+        Konfirmasi setelah 18.00 masuk ke batas 20.00 hari berikutnya. Batas jam dihitung per menit, jadi 16.00:59 masih termasuk "s/d 16.00".
+        Status: <b>Telat</b> bila <i>Waktu Aktual Sampai GW</i> &gt; batas baru. Paket tanpa waktu aktual dan paket berkategori khusus (No RIT, Rute DP-DP, Miss scan) tetap memakai batas dan status sistem.
+        <span id="modeInfo"></span></p>
+    </section>
 
     <section class="tiles" id="tiles"></section>
 
@@ -258,7 +270,51 @@ function sniff(buf) {
 let src = {T: null}, names = {T: ''};
 let rows = [];
 let waveByDp = {};
-let st = {dp: '', from: '', to: '', h1: '', h2: '', status: '', kat: '', gw: '', color: 'wave', hidden: new Set(), q: ''};
+let st = {dp: '', from: '', to: '', h1: '', h2: '', status: '', kat: '', gw: '', color: 'wave', hidden: new Set(), q: '', mode: 'normal', rit: 'resmi'};
+
+// ---------- skema ritase resmi (Data_Ritase_Terupdate.xlsx, sheet Summary) ----------
+const RIT_RESMI = {"ANCOL":3,"CP_ANCOL_SELATAN_1":3,"CP_ANGKE_INDAH":3,"CP_BANGKA":3,"CP_CEGER":3,"CP_CIGANJUR":3,"CP_CIJANTUNG":3,"CP_DANAUSUNTER_UTARA":3,"CP_HAJI_NAMAN_1":3,"CP_JATINEGARA_BARAT":2,"CP_KALIDERES":3,"CP_KEBAYORAN_2":3,"CP_KEBON_JERUK_RAYA":3,"CP_KEDOYA_RAYA_2":3,"CP_KEDOYA_UTARA":3,"CP_KEMBANGAN":3,"CP_KOJA_1":3,"CP_KOSAMBI_BARU_1":3,"CP_LEBAK_BULUS":3,"CP_MANGGA_BESAR_2":3,"CP_NEW_KAPUK":3,"CP_PERMATA_PALEM_1":3,"CP_PINANGSIA_RAYA":3,"CP_PLUIT_PERMAI":3,"CP_PONDOK_BAMBU":3,"CP_PONDOK_PINANG_2":3,"CP_PULO_GADUNG":3,"CP_RAWA_BUAYA_2":3,"CP_RAYA_KELAPA":3,"CP_TANJUNG_BARAT":3,"CP_TANJUNG_DUREN_2":3,"CP_TEGAL_PARANG":2,"CP_TELUK_GONG_RAYA":3,"CP_ZAINUL_ARIFIN":3,"DC_CAKUNG":2,"DC_CILINCING":2,"DC_CIRACAS":2,"DC_GAMBIR":2,"DC_GANDARIA":2,"DC_GELORA":2,"DC_JAGAKARSA":2,"DC_JATINEGARA":3,"DC_KALIBATA_UTARA":2,"DC_KEBAYORAN_BARU":2,"DC_KELAPA_GADING":3,"DC_KEMAYORAN":2,"DC_MAKASAR":2,"DC_MATRAMAN":2,"DC_PALMERAH":3,"DC_PASAR_MINGGU":2,"DC_PEGADUNGAN":2,"DC_PESANGGRAHAN":3,"DC_SUNTER":2,"DC_UJUNG_MENTENG":3,"DP_VETERAN":2,"GUNUNG_SAHARI_01":2,"JATIPADANG_01":2,"JOHAR_BARU_01":2,"KALIBARU_01":2,"KAMAL_MUARA":2,"KAMPUNG_TENGAH":2,"KAPUK_RAYA":2,"KEDOYA_UTARA":3,"KEPULAUAN_SERIBU":2,"KLENDER":2,"MERUYA_UTARA":2,"PULOGEBANG_01":3,"ROROTAN":3,"SENEN":2,"SETIABUDI":3,"TAMBORA":3,"TANAH_ABANG":2,"TEBET":3,"TELUK_GONG":3};
+// nama DP bisa beda antar-sumber (JOHAR_BARU_1 = JOHAR_BARU_01, RAWA_BUAYA_2 = CP_RAWA_BUAYA_2)
+const dpNorm = s => String(s).trim().toUpperCase().replace(/^(CP|DC|DP)_/, '').replace(/_0*(\d+)$/, '_$1');
+const RIT_NORM = {}; for (const k in RIT_RESMI) RIT_NORM[dpNorm(k)] = RIT_RESMI[k];
+const ritResmi = dp => RIT_RESMI[dp] ?? RIT_NORM[dpNorm(dp)] ?? null;
+let ritData = {};  // skema per DP hasil deteksi dari Waktu Perencanaan sistem
+let ritUsed = {};  // skema yang dipakai mode retur per DP: {n: 2|3|null, src: 'resmi'|'data'|''}
+
+// Deteksi skema dari batas sistem untuk konfirmasi 16:00–17:59 (kategori normal): 23:59 H → 3 rit, 03:00 H+1 → 2 rit.
+function detectRitData() {
+  const c = {};
+  for (const r of rows) {
+    if (r.kat || r.planSys == null) continue;
+    const s = (r.konf - r.day0) / 1000; if (s < 16 * 3600 || s >= 18 * 3600) continue;
+    const y = (r.planSys - r.day0) / H, o = c[r.dp] = c[r.dp] || {2: 0, 3: 0};
+    if (y > 23.5 && y < 24.01) o[3]++; else if (y > 24 && y <= 27.01) o[2]++;
+  }
+  ritData = {};
+  for (const dp in c) if (c[dp][2] + c[dp][3]) ritData[dp] = c[dp][3] > c[dp][2] ? 3 : 2;
+}
+
+// Terapkan mode: Normal = batas & status sistem; Retur = batas dihitung ulang dari jam konfirmasi.
+function applyMode() {
+  ritUsed = {};
+  for (const dp of new Set(rows.map(r => r.dp))) {
+    const a = ritResmi(dp), b = ritData[dp] ?? null;
+    ritUsed[dp] = st.rit === 'data' ? (b ? {n: b, src: 'data'} : a ? {n: a, src: 'resmi'} : {n: null, src: ''})
+      : (a ? {n: a, src: 'resmi'} : b ? {n: b, src: 'data'} : {n: null, src: ''});
+  }
+  for (const r of rows) {
+    let plan = r.planSys, late = r.lateSys;
+    const n = ritUsed[r.dp].n;
+    if (st.mode === 'retur' && !r.kat && n) {
+      const mm = Math.floor((r.konf - r.day0) / 60000);  // menit sejak 00:00 hari konfirmasi
+      plan = mm <= 16 * 60 ? r.day0 + 20 * H                          // s/d 16.00 → 20.00 H0
+        : mm <= 18 * 60 ? r.day0 + (n === 3 ? 23 * H + 59 * 60000 : 27 * H)  // 16.01–18.00 → 23.59 H0 / 03.00 H1
+        : r.day0 + 44 * H;                                             // 18.01 dst → 20.00 H+1
+      if (r.arr != null) late = r.arr > plan;
+    }
+    r.plan = plan; r.late = late; r.yPlan = plan == null ? null : (plan - r.day0) / H;
+  }
+}
 
 // ---------- derivasi (hanya TPTW) ----------
 function build() {
@@ -276,13 +332,12 @@ function build() {
     const dep = toMs(t[iD]), arr = toMs(t[iA]), plan = toMs(t[iPl]);
     rows.push({
       wb: wbKey(t[iW]), dp: String(t[iDp] ?? '').trim(), gw: iGw >= 0 ? String(t[iGw] ?? '') : '',
-      konf, day0, dep, arr, plan, late: String(t[iOk] ?? '').trim().toUpperCase() === 'N',
+      konf, day0, dep, arr, planSys: plan, lateSys: String(t[iOk] ?? '').trim().toUpperCase() === 'N',
       kat: iK >= 0 ? String(t[iK] ?? '').trim() : '',
       x: (konf - day0) / H, yDep: dep == null ? null : (dep - day0) / H, yArr: arr == null ? null : (arr - day0) / H,
-      yPlan: plan == null ? null : (plan - day0) / H,
     });
   }
-  detectWaves();
+  detectWaves(); detectRitData(); applyMode();
   return {nT: T.body.length, skip};
 }
 
@@ -337,6 +392,14 @@ function filtered() {
 
 // ---------- render ----------
 function render() {
+  const retur = st.mode === 'retur';
+  $('modeNote').hidden = !retur; $('lRit').hidden = !retur;
+  if (retur) {
+    const v = Object.values(ritUsed), unk = Object.keys(ritUsed).filter(k => !ritUsed[k].n);
+    $('modeInfo').innerHTML = `<br>Skema ritase dipakai: ${nf(v.filter(o => o.n === 2).length)} DP 2 ritase, ${nf(v.filter(o => o.n === 3).length)} DP 3 ritase` +
+      ` (${nf(v.filter(o => o.src === 'resmi').length)} dari daftar resmi, ${nf(v.filter(o => o.src === 'data').length)} dari deteksi data)` +
+      (unk.length ? `. <b>${nf(unk.length)} DP tanpa skema</b> (tetap batas sistem): ${esc(unk.slice(0, 10).join(', '))}${unk.length > 10 ? ', …' : ''}` : '') + '.';
+  }
   const d = filtered();
   renderTiles(d); renderHeli(d); renderMain(d); renderWave(d); renderLate(d); renderHour(d); renderDet(d);
 }
@@ -367,9 +430,16 @@ function renderTiles(d) {
   const sk = skemaOf(deadlineStep(d));
   const dps = new Set(d.map(r => r.dp)).size;
   const tr = d.map(r => r.yArr != null && r.yDep != null ? (r.yArr - r.yDep) * 60 : null).filter(v => v != null && v >= 0);
+  const retur = st.mode === 'retur', dp1 = dps === 1 ? d[0].dp : '';
+  const ru = dp1 && ritUsed[dp1], srcTxt = ru && ru.n ? (ru.src === 'resmi' ? 'daftar resmi' : 'deteksi dari data') : '';
+  let toLate = 0, toOk = 0; if (retur) for (const r of d) if (r.late !== r.lateSys) r.late ? toLate++ : toOk++;
+  const lateSys = retur ? d.filter(r => r.lateSys).length : 0;
   $('tiles').innerHTML = [
     ['Paket', nf(d.length), dps + ' DP'],
-    ['Skema batas sampai GW', dps > 1 ? 'pilih 1 DP' : sk.name, dps > 1 ? 'skema berbeda per DP' : sk.note],
+    retur ? ['Skema SLA retur', dps > 1 ? 'pilih 1 DP' : ru && ru.n ? ru.n + ' ritase' : 'tidak diketahui',
+      dps > 1 ? 'skema berbeda per DP' : ru && ru.n ? 'sumber: ' + srcTxt + ' • konfirmasi 16.01–18.00 → batas ' + (ru.n === 3 ? '23:59 H0' : '03:00 H+1') : 'memakai batas sistem']
+      : ['Skema batas sampai GW', dps > 1 ? 'pilih 1 DP' : sk.name, dps > 1 ? 'skema berbeda per DP' : sk.note],
+    ...(retur ? [['Tepat waktu menurut sistem', pct(d.length - lateSys, d.length), `SLA baru: ${nf(toOk)} Telat→Tepat, ${nf(toLate)} Tepat→Telat`]] : []),
     ['Tepat waktu', pct(d.length - late, d.length), nf(d.length - late) + ' paket'],
     ['Telat', nf(late), pct(late, d.length)],
     ['Kategori khusus', pct(nrit, d.length), nf(nrit) + ' paket No RIT / Rute DP-DP'],
@@ -577,9 +647,11 @@ function renderDet(d) {
   const q = st.q.trim().toUpperCase();
   const L = (q ? d.filter(r => r.wb.toUpperCase().includes(q)) : d).sort((a, b) => a.konf - b.konf);
   $('nDet').textContent = `${nf(L.length)} paket${L.length > 500 ? ' (ditampilkan 500 pertama; unduh data terfilter untuk semua)' : ''}.`;
-  table('tDet', ['No. Waybill', 'DP', 'Pickup', 'Berangkat', 'Wave', 'Sampai GW', 'GW', 'Batas', 'Kategori', 'Status'],
+  const retur = st.mode === 'retur', stx = late => late ? '<span class="late">Telat</span>' : 'Tepat';
+  table('tDet', ['No. Waybill', 'DP', retur ? 'Konfirmasi' : 'Pickup', 'Berangkat', 'Wave', 'Sampai GW', 'GW', retur ? 'Batas SLA retur' : 'Batas', ...(retur ? ['Batas sistem'] : []), 'Kategori', 'Status', ...(retur ? ['Status sistem'] : [])],
     L.slice(0, 500).map(r => [esc(r.wb), esc(r.dp), dt(r.konf), dt(r.dep), esc(wLabel(r.wkey, r.dp)) + (r.dd ? ' H+' + r.dd : ''),
-      dt(r.arr), esc(r.gw), dt(r.plan), esc(r.kat || '–'), r.late ? '<span class="late">Telat</span>' : 'Tepat']), ['l', 'l', '', '', 'l', '', 'l', '', 'l']);
+      dt(r.arr), esc(r.gw), dt(r.plan), ...(retur ? [dt(r.planSys)] : []), esc(r.kat || '–'), stx(r.late), ...(retur ? [stx(r.lateSys)] : [])]),
+    ['l', 'l', '', '', 'l', '', 'l', '', ...(retur ? [''] : []), 'l']);
 }
 
 function tip(e, text) { const t = $('tip'); t.textContent = text; t.hidden = false;
@@ -612,6 +684,12 @@ $('qTo').addEventListener('change', e => { st.to = e.target.value; render(); });
 $('qKat').addEventListener('change', e => { st.kat = e.target.value; render(); });
 $('qGw').addEventListener('change', e => { st.gw = e.target.value; render(); });
 $('qTbl').addEventListener('input', e => { st.q = e.target.value; renderDet(filtered()); });
+$('qMode').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.dataset.v === st.mode) return;
+  $('qMode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  st.mode = b.dataset.v; st.hidden.clear(); applyMode(); render();
+});
+$('qRit').addEventListener('change', e => { st.rit = e.target.value; applyMode(); render(); });
 for (const [id, key] of [['qSt', 'status'], ['qColor', 'color']]) $(id).addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
@@ -630,14 +708,17 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => ro
 $('bExport').onclick = () => {
   const xl = ms => ms == null ? null : ms / 86400000 + 25569;
   const head = ['No. Waybill', 'Penanggung Jawab', 'Waktu Pickup', 'Jam Pickup', 'Waktu Keberangkatan Mobil', 'Wave', 'Hari berangkat',
-    'Waktu Aktual Sampai GW', 'Waktu Perencanaan Sampai GW', 'Nama GW Outgoing', 'Jenis Kategori', 'Status', 'Perjalanan ke GW (menit)'];
+    'Waktu Aktual Sampai GW', 'Waktu Perencanaan Sampai GW', 'Nama GW Outgoing', 'Jenis Kategori', 'Status', 'Perjalanan ke GW (menit)',
+    'Jenis TPTW', 'Skema ritase', 'Batas SLA dipakai', 'Status sistem'];
+  const S = late => late ? 'Telat' : 'Tepat waktu', retur = st.mode === 'retur';
   const body = filtered().sort((a, b) => a.konf - b.konf).map(r => [r.wb, r.dp, xl(r.konf), Math.floor(r.x), xl(r.dep), wLabel(r.wkey, r.dp),
-    r.dep == null ? '' : (r.dd ? 'H+' + r.dd : 'H'), xl(r.arr), xl(r.plan), r.gw, r.kat, r.late ? 'Telat' : 'Tepat waktu',
-    r.yArr != null && r.yDep != null ? Math.round((r.yArr - r.yDep) * 60) : null]);
+    r.dep == null ? '' : (r.dd ? 'H+' + r.dd : 'H'), xl(r.arr), xl(r.planSys), r.gw, r.kat, S(r.late),
+    r.yArr != null && r.yDep != null ? Math.round((r.yArr - r.yDep) * 60) : null,
+    retur ? 'Retur' : 'Normal', ritUsed[r.dp]?.n ? ritUsed[r.dp].n + ' ritase' : '', xl(r.plan), S(r.lateSys)]);
   const ws = XLSX.utils.aoa_to_sheet([head, ...body]);
-  for (const c of [2, 4, 7, 8]) for (let i = 1; i <= body.length; i++) { const a = ws[XLSX.utils.encode_cell({r: i, c})]; if (a && a.t === 'n') a.z = 'yyyy-mm-dd hh:mm:ss'; }
+  for (const c of [2, 4, 7, 8, 15]) for (let i = 1; i <= body.length; i++) { const a = ws[XLSX.utils.encode_cell({r: i, c})]; if (a && a.t === 'n') a.z = 'yyyy-mm-dd hh:mm:ss'; }
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Data');
-  XLSX.writeFile(wb, 'Alur TPTW ke GW' + (st.dp ? ' ' + st.dp : '') + '.xlsx');
+  XLSX.writeFile(wb, 'Alur TPTW ke GW' + (retur ? ' Retur' : '') + (st.dp ? ' ' + st.dp : '') + '.xlsx');
 };
 
 // ---------- file ----------
